@@ -12,6 +12,9 @@ const MAX_RETRIES = 3
 // Ablauf wie die Apps: Filter setzen, /eos/get/patch/count, dann index/<i> je Kreis.
 // Eos antwortet je Index mit list + notes + augment3d; gezählt wird je Kreis/Part.
 // Bei Stillstand werden offene Indizes erneut angefragt (Eos verwirft Anfragen bei Überlast).
+// Eos schickt den Namen der geladenen Vorstellung nach /eos/subscribe.
+const SHOW_NAME = '/eos/out/show/name'
+
 function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host, port })
@@ -26,6 +29,7 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
     let retries = 0
     let idleTimer = null
     let settled = false
+    let showName = ''
 
     const send = (address, ...args) => socket.write(encodeFramed(framing, address, ...args))
 
@@ -39,7 +43,7 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
       const patch = [...entries.values()]
         .map(e => ({ ...e, notes: notes.get(e.channel) ?? '' }))
         .sort((a, b) => Number(a.channel) - Number(b.channel))
-      resolve({ patch, expected: expected ?? 0, complete: answered.size >= (expected ?? 0) })
+      resolve({ patch, expected: expected ?? 0, complete: answered.size >= (expected ?? 0), showName })
     }
 
     const armIdle = (ms = IDLE_TIMEOUT_MS) => {
@@ -73,7 +77,7 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
       framing = mode
       reader = mode === 'slip' ? new SlipReader() : new FrameReader()
       send('/eos/subscribe', 1)
-      send('/eos/filter/add', '/eos/out/get/patch/*')
+      send('/eos/filter/add', '/eos/out/get/patch/*', SHOW_NAME)
       send('/eos/get/patch/count')
       armIdle(CONNECT_TIMEOUT_MS)
     }
@@ -91,6 +95,7 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
       for (const raw of reader.push(chunk)) {
         const msg = decode(raw)
         if (!msg) continue
+        if (msg.address === SHOW_NAME) { showName = msg.strings[0] ?? ''; continue }
         if (msg.address === '/eos/out/get/patch/count') {
           expected = msg.ints[0] ?? 0
           if (expected === 0) return finish()
@@ -274,6 +279,7 @@ function fetchCsv({ host, port = DEFAULT_PORT, onProgress }) {
     let total = null
     const pieces = new Map()
     let received = 0
+    let showName = ''
 
     const send = (address, ...args) => socket.write(encodeFramed(framing, address, ...args))
 
@@ -317,7 +323,7 @@ function fetchCsv({ host, port = DEFAULT_PORT, onProgress }) {
     })
     socket.on('error', (err) => finish(new Error(`Verbindung fehlgeschlagen: ${err.message}`)))
     socket.on('close', () => {
-      if (total !== null && covered()) return finish(null, { csv: assemble(), size: total })
+      if (total !== null && covered()) return finish(null, { csv: assemble(), size: total, showName })
       finish(new Error('Verbindung zum Pult beendet, bevor die CSV vollständig war'))
     })
 
@@ -325,7 +331,9 @@ function fetchCsv({ host, port = DEFAULT_PORT, onProgress }) {
       if (framing) return
       framing = mode
       reader = mode === 'slip' ? new SlipReader() : new FrameReader()
-      send('/eos/filter/add', '/eos/out/get/csv')
+      // Showname: Eos schickt /eos/out/show/name nach dem Abonnieren.
+      send('/eos/filter/add', '/eos/out/get/csv', '/eos/out/show/name')
+      send('/eos/subscribe', 1)
       send('/eos/get/csv')
       armIdle(CSV_FIRST_TIMEOUT_MS)
     }
@@ -342,6 +350,7 @@ function fetchCsv({ host, port = DEFAULT_PORT, onProgress }) {
       }
       for (const raw of reader.push(chunk)) {
         const msg = decode(raw)
+        if (msg?.address === SHOW_NAME) { showName = msg.strings[0] ?? ''; continue }
         if (!msg || msg.address !== '/eos/out/get/csv') continue
         const [offset = 0, size = 0] = msg.ints
         const blob = msg.blobs?.[0]
@@ -352,7 +361,7 @@ function fetchCsv({ host, port = DEFAULT_PORT, onProgress }) {
           received += blob.length
         }
         onProgress?.(Math.min(received, total), total)
-        if (covered()) return finish(null, { csv: assemble(), size: total })
+        if (covered()) return finish(null, { csv: assemble(), size: total, showName })
         armIdle(CSV_IDLE_TIMEOUT_MS)
       }
     })

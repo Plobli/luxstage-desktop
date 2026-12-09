@@ -127,7 +127,9 @@ test('fetchCsv setzt CSV aus Stücken zusammen', async () => {
     const reader = new FrameReader()
     sock.on('data', (chunk) => {
       for (const raw of reader.push(chunk)) {
-        if (decode(raw).address !== '/eos/get/csv') continue
+        const address = decode(raw).address
+        if (address === '/eos/subscribe') sock.write(frame(Buffer.concat([str('/eos/out/show/name'), str(',s'), str('Cinderella 2026')])))
+        if (address !== '/eos/get/csv') continue
         // Reihenfolge vertauscht: zweites Stück zuerst
         sock.write(csvReply(cut, bytes.length, bytes.subarray(cut)))
         sock.write(csvReply(0, bytes.length, bytes.subarray(0, cut)))
@@ -140,6 +142,7 @@ test('fetchCsv setzt CSV aus Stücken zusammen', async () => {
     const res = await fetchCsv({ host: '127.0.0.1', port: server.address().port, onProgress: (d, t) => progress.push([d, t]) })
     assert.equal(res.size, bytes.length)
     assert.equal(res.csv.toString(), text)
+    assert.equal(res.showName, 'Cinderella 2026')
     assert.deepEqual(progress.at(-1), [bytes.length, bytes.length])
   } finally {
     server.close()
