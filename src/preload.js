@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('luxstageDesktop', {
     getHost: () => ipcRenderer.invoke('eos:get-host'),
     fetchPatch: (host, port) => ipcRenderer.invoke('eos:fetch-patch', { host, port }),
     fetchGroups: (host, port) => ipcRenderer.invoke('eos:fetch-groups', { host, port }),
+    // Show-Export (CSV) per OSC; Ergebnis { ok, csv: Uint8Array, size } oder { ok: false, error }.
+    fetchCsv: (host, port) => ipcRenderer.invoke('eos:fetch-csv', { host, port }),
     onProgress: (callback) => {
       const handler = (_event, data) => callback(data)
       ipcRenderer.on('eos:progress', handler)

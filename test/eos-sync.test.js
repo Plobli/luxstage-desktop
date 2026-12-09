@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const net = require('node:net')
 const { encode, decode, FrameReader } = require('../src/osc')
-const { fetchPatch, fetchGroups, channelsFromArgs } = require('../src/eos-sync')
+const { fetchPatch, fetchGroups, fetchCsv, channelsFromArgs } = require('../src/eos-sync')
 
 // Baut eine Eos-Antwort mit gemischten Typen: Strings (UID, Label, Hersteller, Modell), Ints (Index, Adresse).
 function listReply(channel, index, address, label, manufacturer, model) {
@@ -104,4 +104,54 @@ test('fetchGroups liest Gruppen von Mock-Pult', async () => {
     { number: '2', label: 'Rücklicht', channels: [1, 137, 138, 139] },
     { number: '10', label: '', channels: [] },
   ])
+})
+
+// /eos/out/get/csv = <offset>, <filesize>, <blob>
+function csvReply(offset, size, bytes) {
+  const blob = Buffer.concat([i32(bytes.length), bytes, Buffer.alloc((4 - (bytes.length % 4)) % 4)])
+  return frame(Buffer.concat([str('/eos/out/get/csv'), str(',iib'), i32(offset), i32(size), blob]))
+}
+
+test('decode liest Blob-Argumente', () => {
+  const [packet] = new FrameReader().push(csvReply(0, 3, Buffer.from('abc')))
+  const msg = decode(packet)
+  assert.deepEqual(msg.ints, [0, 3])
+  assert.equal(msg.blobs[0].toString(), 'abc')
+})
+
+test('fetchCsv setzt CSV aus Stücken zusammen', async () => {
+  const text = 'START_LEVELS\nTARGET_TYPE,CHANNEL,PARAMETER_TYPE_AS_TEXT,LEVEL\nCue,1,Intens,100\nSub,7,Intens,50\n'
+  const bytes = Buffer.from(text)
+  const cut = 21
+  const server = net.createServer((sock) => {
+    const reader = new FrameReader()
+    sock.on('data', (chunk) => {
+      for (const raw of reader.push(chunk)) {
+        if (decode(raw).address !== '/eos/get/csv') continue
+        // Reihenfolge vertauscht: zweites Stück zuerst
+        sock.write(csvReply(cut, bytes.length, bytes.subarray(cut)))
+        sock.write(csvReply(0, bytes.length, bytes.subarray(0, cut)))
+      }
+    })
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    const progress = []
+    const res = await fetchCsv({ host: '127.0.0.1', port: server.address().port, onProgress: (d, t) => progress.push([d, t]) })
+    assert.equal(res.size, bytes.length)
+    assert.equal(res.csv.toString(), text)
+    assert.deepEqual(progress.at(-1), [bytes.length, bytes.length])
+  } finally {
+    server.close()
+  }
+})
+
+test('fetchCsv meldet Fehler, wenn das Pult keine CSV schickt', async () => {
+  const server = net.createServer((sock) => { setTimeout(() => sock.end(), 50) })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  try {
+    await assert.rejects(fetchCsv({ host: '127.0.0.1', port: server.address().port }), /CSV/)
+  } finally {
+    server.close()
+  }
 })

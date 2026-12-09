@@ -59,7 +59,7 @@ function readString(buf, state) {
   return value
 }
 
-// Liefert { address, strings, ints, floats }; Strings und Zahlen getrennt indiziert (wie in den Apps).
+// Liefert { address, strings, ints, floats, blobs }; Strings, Zahlen und Blobs getrennt indiziert (wie in den Apps).
 function decode(buf) {
   const state = { offset: 0 }
   const address = readString(buf, state)
@@ -68,6 +68,7 @@ function decode(buf) {
   const strings = []
   const ints = []
   const floats = []
+  const blobs = []
   for (const tag of tags.slice(1)) {
     if (tag === 's') {
       const s = readString(buf, state)
@@ -81,6 +82,14 @@ function decode(buf) {
       if (state.offset + 4 > buf.length) break
       floats.push(buf.readFloatBE(state.offset))
       state.offset += 4
+    } else if (tag === 'b') {
+      // Blob: Länge (int32) plus Bytes, auf 4 aufgefüllt (z. B. /eos/out/get/csv).
+      if (state.offset + 4 > buf.length) break
+      const size = buf.readInt32BE(state.offset)
+      state.offset += 4
+      if (size < 0 || state.offset + size > buf.length) break
+      blobs.push(buf.subarray(state.offset, state.offset + size))
+      state.offset += Math.ceil(size / 4) * 4
     } else if (tag === 'T' || tag === 'F' || tag === 'N' || tag === 'I') {
       // keine Nutzdaten
     } else if (tag === 'h' || tag === 'd' || tag === 't') {
@@ -89,7 +98,7 @@ function decode(buf) {
       break
     }
   }
-  return { address, strings, ints, floats }
+  return blobs.length ? { address, strings, ints, floats, blobs } : { address, strings, ints, floats }
 }
 
 // Sammelt TCP-Stücke und gibt vollständige Pakete zurück.

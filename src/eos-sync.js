@@ -256,4 +256,107 @@ function fetchGroups({ host, port = DEFAULT_PORT, onProgress }) {
   })
 }
 
-module.exports = { fetchPatch, fetchGroups, channelsFromArgs, DEFAULT_PORT }
+const CSV_FIRST_TIMEOUT_MS = 20000
+const CSV_IDLE_TIMEOUT_MS = 8000
+const CSV_MAX_BYTES = 64 * 1024 * 1024
+
+// Holt den Show-Export als CSV per OSC: /eos/get/csv, Antwort /eos/out/get/csv = <offset>, <filesize>, <blob>.
+// Eos kann die Datei in mehreren Stücken schicken; zusammengesetzt wird nach offset, fertig bei filesize Bytes.
+// Inhalt wie Datei › Export › CSV (START_LEVELS: Pegel aus Cues, Submastern usw.).
+function fetchCsv({ host, port = DEFAULT_PORT, onProgress }) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port })
+    let reader = null
+    let framing = null
+    let detectTimer = null
+    let idleTimer = null
+    let settled = false
+    let total = null
+    const pieces = new Map()
+    let received = 0
+
+    const send = (address, ...args) => socket.write(encodeFramed(framing, address, ...args))
+
+    const finish = (error, data) => {
+      if (settled) return
+      settled = true
+      clearTimeout(idleTimer)
+      clearTimeout(detectTimer)
+      socket.destroy()
+      if (error) return reject(error)
+      resolve(data)
+    }
+
+    const assemble = () => {
+      const out = Buffer.alloc(total)
+      for (const [offset, buf] of pieces) buf.copy(out, offset, 0, Math.min(buf.length, total - offset))
+      return out
+    }
+
+    const covered = () => {
+      // Lückenlos ab 0 bis total?
+      let pos = 0
+      for (const offset of [...pieces.keys()].sort((a, b) => a - b)) {
+        if (offset > pos) return false
+        pos = Math.max(pos, offset + pieces.get(offset).length)
+      }
+      return total !== null && pos >= total
+    }
+
+    const armIdle = (ms) => {
+      clearTimeout(idleTimer)
+      idleTimer = setTimeout(() => {
+        if (total === null) return finish(new Error('Pult liefert keine CSV (Eos OSC-TCP aktiv? Eos-Version unterstützt /eos/get/csv?)'))
+        finish(new Error(`CSV unvollständig (${received} von ${total} Bytes), bitte erneut abrufen`))
+      }, ms)
+    }
+
+    socket.setTimeout(CONNECT_TIMEOUT_MS, () => {
+      if (!socket.connecting) return
+      finish(new Error(`Pult nicht erreichbar (${host}:${port})`))
+    })
+    socket.on('error', (err) => finish(new Error(`Verbindung fehlgeschlagen: ${err.message}`)))
+    socket.on('close', () => {
+      if (total !== null && covered()) return finish(null, { csv: assemble(), size: total })
+      finish(new Error('Verbindung zum Pult beendet, bevor die CSV vollständig war'))
+    })
+
+    const start = (mode) => {
+      if (framing) return
+      framing = mode
+      reader = mode === 'slip' ? new SlipReader() : new FrameReader()
+      send('/eos/filter/add', '/eos/out/get/csv')
+      send('/eos/get/csv')
+      armIdle(CSV_FIRST_TIMEOUT_MS)
+    }
+
+    socket.on('connect', () => {
+      socket.setTimeout(0)
+      detectTimer = setTimeout(() => start('length'), DETECT_TIMEOUT_MS)
+    })
+
+    socket.on('data', (chunk) => {
+      if (!framing) {
+        clearTimeout(detectTimer)
+        start(detectFraming(chunk))
+      }
+      for (const raw of reader.push(chunk)) {
+        const msg = decode(raw)
+        if (!msg || msg.address !== '/eos/out/get/csv') continue
+        const [offset = 0, size = 0] = msg.ints
+        const blob = msg.blobs?.[0]
+        if (!blob || size <= 0 || size > CSV_MAX_BYTES || offset < 0 || offset >= size) continue
+        if (total === null) total = size
+        if (!pieces.has(offset)) {
+          pieces.set(offset, Buffer.from(blob))
+          received += blob.length
+        }
+        onProgress?.(Math.min(received, total), total)
+        if (covered()) return finish(null, { csv: assemble(), size: total })
+        armIdle(CSV_IDLE_TIMEOUT_MS)
+      }
+    })
+  })
+}
+
+module.exports = { fetchPatch, fetchGroups, fetchCsv, channelsFromArgs, DEFAULT_PORT }

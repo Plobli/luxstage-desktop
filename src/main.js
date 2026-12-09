@@ -3,7 +3,7 @@ const { app, BrowserWindow, dialog, Menu, ipcMain, shell, nativeTheme, screen, p
 const path = require('node:path')
 const { autoUpdater } = require('electron-updater')
 const { load, save, normalizeServerUrl } = require('./config')
-const { fetchPatch, fetchGroups, DEFAULT_PORT } = require('./eos-sync')
+const { fetchPatch, fetchGroups, fetchCsv, DEFAULT_PORT } = require('./eos-sync')
 const offlineCache = require('./offline-cache')
 const { createMirror } = require('./offline-mirror')
 
@@ -357,6 +357,7 @@ function handleEosFetch(fetcher) {
 }
 ipcMain.handle('eos:fetch-patch', handleEosFetch(fetchPatch))
 ipcMain.handle('eos:fetch-groups', handleEosFetch(fetchGroups))
+ipcMain.handle('eos:fetch-csv', handleEosFetch(fetchCsv))
 
 // Spiegeldatei für den Offline-Datenstand: nur Aufrufe aus der eigenen Web-App (Team-Origin).
 function fromOwnApp(event) {
