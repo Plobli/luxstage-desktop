@@ -1,0 +1,28 @@
+# Dependabot: wöchentliche Abhängigkeits-Updates als Pull Request, nichts wird automatisch gemergt.
+# Wartezeit (cooldown): Neue Versionen kommen erst 7 Tage nach Erscheinen, weil verseuchte
+# Pakete meist in den ersten Tagen auffallen. Laut GitHub-Doku gilt cooldown nur für
+# Versions-Updates: Sicherheits-Updates kommen sofort.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      npm-patch:
+        update-types: ["patch"]
+    labels: ["dependencies"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    labels: ["dependencies"]
