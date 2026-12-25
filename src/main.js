@@ -221,6 +221,7 @@ function buildMenu() {
         { type: 'separator' },
         action('Als PDF exportieren …', 'export-pdf', 'CmdOrCtrl+Shift+E'),
         action('Als CSV exportieren', 'export-csv'),
+        action('Kreise in Bühnen-Vorlage speichern …', 'save-channels-to-template'),
         { type: 'separator' },
         action('Verlauf anzeigen', 'history', mac ? 'Command+Y' : 'Ctrl+H'),
         { type: 'separator' },
