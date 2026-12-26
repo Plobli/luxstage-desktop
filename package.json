@@ -78,7 +78,7 @@
   },
   "author": "Christopher Rohde",
   "dependencies": {
-    "@sentry/electron": "^8.4.0",
+    "@sentry/electron": "^8.5.0",
     "electron-updater": "^6.8.11"
   }
 }
