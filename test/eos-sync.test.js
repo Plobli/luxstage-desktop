@@ -10,8 +10,8 @@ function listReply(channel, index, address, label, manufacturer, model) {
   const parts = [str(addr), str(',issssi'), i32(index), str('uid' + channel), str(label), str(manufacturer), str(model), i32(address)]
   return frame(Buffer.concat(parts))
 }
-function notesReply(channel, text) {
-  return frame(Buffer.concat([str(`/eos/out/get/patch/${channel}/1/notes`), str(',ss'), str('uid' + channel), str(text)]))
+function notesReply(channel, index, text) {
+  return frame(Buffer.concat([str(`/eos/out/get/patch/${channel}/1/notes`), str(',iss'), i32(index), str('uid' + channel), str(text)]))
 }
 const str = (s) => { const b = Buffer.from(s); const p = Buffer.alloc(Math.ceil((b.length + 1) / 4) * 4); b.copy(p); return p }
 const i32 = (n) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b }
@@ -39,10 +39,10 @@ test('fetchPatch liest Patch von Mock-Pult', async () => {
           sock.write(frame(Buffer.concat([str('/eos/out/get/patch/count'), str(',i'), i32(2)])))
         } else if (msg.address === '/eos/get/patch/index/0') {
           sock.write(listReply(101, 0, 513, 'Front', 'ETC', 'Source_Four'))
-          sock.write(notesReply(101, 'Gobo'))
+          sock.write(notesReply(101, 0, 'Gobo'))
         } else if (msg.address === '/eos/get/patch/index/1') {
           sock.write(listReply(5, 1, 1, '', '', ''))
-          sock.write(notesReply(5, ''))
+          sock.write(notesReply(5, 1, ''))
         }
       }
     })
@@ -53,6 +53,45 @@ test('fetchPatch liest Patch von Mock-Pult', async () => {
   assert.equal(result.complete, true)
   assert.deepEqual(result.patch.map(p => p.channel), ['5', '101'])
   assert.deepEqual(result.patch[1], { channel: '101', address: '513', label: 'Front', manufacturer: 'ETC', model: 'Source_Four', fields: { gel: '', text1: '', text2: '', text3: '', text4: '', text5: '', text6: '', text7: '', text8: '', text9: '', text10: '' }, notes: 'Gobo' })
+})
+
+test('fetchPatch: großer Patch in Häppchen, verlorene Antworten werden gezielt nachgeholt', async () => {
+  const COUNT = 400
+  const lost = new Set([7, 120, 121, 399]) // Eos verwirft diese beim ersten Mal
+  const asked = new Map()
+  let open = 0
+  let maxOpen = 0
+  const server = net.createServer((sock) => {
+    const reader = new FrameReader()
+    sock.on('data', (chunk) => {
+      for (const raw of reader.push(chunk)) {
+        const msg = decode(raw)
+        if (msg.address === '/eos/get/patch/count') {
+          sock.write(frame(Buffer.concat([str('/eos/out/get/patch/count'), str(',i'), i32(COUNT)])))
+          continue
+        }
+        const m = msg.address.match(/^\/eos\/get\/patch\/index\/(\d+)$/)
+        if (!m) continue
+        const i = Number(m[1])
+        asked.set(i, (asked.get(i) ?? 0) + 1)
+        maxOpen = Math.max(maxOpen, ++open)
+        if (lost.has(i) && asked.get(i) === 1) continue
+        setTimeout(() => {
+          open--
+          sock.write(listReply(1000 + i, i, i + 1, '', '', ''))
+          sock.write(notesReply(1000 + i, i, 'n' + i))
+        }, 1)
+      }
+    })
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  const result = await fetchPatch({ host: '127.0.0.1', port: server.address().port })
+  server.close()
+  assert.equal(result.complete, true)
+  assert.equal(result.patch.length, COUNT)
+  assert.equal(result.patch[399].notes, 'n399')
+  assert.ok(maxOpen <= 60, `höchstens ein Häppchen offen, waren ${maxOpen}`)
+  assert.deepEqual([...asked].filter(([, n]) => n > 1).map(([i]) => i).sort((a, b) => a - b), [...lost])
 })
 
 test('fetchPatch meldet unerreichbares Pult', async () => {

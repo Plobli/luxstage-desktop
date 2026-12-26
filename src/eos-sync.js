@@ -7,11 +7,13 @@ const IDLE_TIMEOUT_MS = 4000
 // Eos meldet sich beim Verbinden von selbst; kommt nichts, wird OSC 1.0 (Längenpräfix) angenommen.
 const DETECT_TIMEOUT_MS = 1500
 const MAX_RETRIES = 3
+// So viele Kreise höchstens gleichzeitig angefragt: Eos verwirft Anfragen, wenn tausende auf einmal kommen.
+const PATCH_WINDOW = 50
 
 // Holt Patch (Kreis, Adresse, Label, Gerät, Notiz) per OSC vom Pult.
-// Ablauf wie die Apps: Filter setzen, /eos/get/patch/count, dann index/<i> je Kreis.
+// Ablauf: Filter setzen, /eos/get/patch/count, dann index/<i> je Kreis, höchstens PATCH_WINDOW offen.
 // Eos antwortet je Index mit list + notes + augment3d; gezählt wird je Kreis/Part.
-// Bei Stillstand werden offene Indizes erneut angefragt (Eos verwirft Anfragen bei Überlast).
+// Bei Stillstand werden genau die Indizes erneut angefragt, zu denen die Antwort fehlt.
 // Eos schickt den Namen der geladenen Vorstellung nach /eos/subscribe.
 const SHOW_NAME = '/eos/out/show/name'
 
@@ -25,6 +27,9 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
     const notes = new Map()
     const answered = new Set()
     const noted = new Set()
+    // Offene Anfragen je Index: was noch fehlt ('list', 'notes'). Eos nennt den Index als erste Zahl jeder Antwort.
+    const open = new Map()
+    let next = 0
     let expected = null
     let retries = 0
     let idleTimer = null
@@ -53,12 +58,29 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
 
     const onIdle = () => {
       if (expected === null) return finish(new Error('Keine Antwort vom Pult (Eos OSC-TCP aktiv?)'))
-      if (answered.size < expected && retries < MAX_RETRIES) {
+      if (retries < MAX_RETRIES && open.size) {
         retries++
-        for (let i = answered.size; i < expected; i++) send('/eos/get/patch/index/' + i)
+        for (const i of open.keys()) request(i)
         return armIdle()
       }
       finish()
+    }
+
+    const request = (i) => send('/eos/get/patch/index/' + i)
+    const fill = () => {
+      while (next < expected && open.size < PATCH_WINDOW) {
+        open.set(next, new Set(['list', 'notes']))
+        request(next++)
+      }
+    }
+    const settle = (index, kind) => {
+      const missing = open.get(index)
+      if (!missing) return
+      missing.delete(kind)
+      if (missing.size) return
+      open.delete(index)
+      retries = 0
+      fill()
     }
 
     const maybeDone = () => {
@@ -99,7 +121,7 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
         if (msg.address === '/eos/out/get/patch/count') {
           expected = msg.ints[0] ?? 0
           if (expected === 0) return finish()
-          for (let i = 0; i < expected; i++) send('/eos/get/patch/index/' + i)
+          fill()
           armIdle()
           continue
         }
@@ -127,12 +149,16 @@ function fetchPatch({ host, port = DEFAULT_PORT, onProgress }) {
             })
           }
           answered.add(key)
+          settle(msg.ints[0], 'list')
         } else if (kind === 'notes') {
           noted.add(key)
+          settle(msg.ints[0], 'notes')
           if (part <= 1 && msg.strings[1]) notes.set(String(channel), msg.strings[1])
         } else if (kind === '') {
           answered.add(key)
           noted.add(key)
+          settle(msg.ints[0], 'list')
+          settle(msg.ints[0], 'notes')
         }
         if (expected !== null) onProgress?.(Math.min(answered.size, expected), expected)
         armIdle()
