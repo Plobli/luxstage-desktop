@@ -73,7 +73,7 @@
     }
   },
   "devDependencies": {
-    "electron": "^45.3.2",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "author": "Christopher Rohde",
