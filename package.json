@@ -8,7 +8,7 @@
     "start": "node scripts/dev-name.js && node scripts/dev-run.js",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",
-    "test": "node --test test/eos-sync.test.js test/offline-cache.test.js test/offline-mirror.test.js",
+    "test": "node --test test/eos-sync.test.js test/external-link.test.js test/offline-cache.test.js test/offline-mirror.test.js",
     "dist:mas": "electron-builder --mac mas --universal"
   },
   "build": {
@@ -19,6 +19,13 @@
       "!node_modules/oxc-parser/**",
       "!node_modules/@oxc-parser/**"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "mac": {
       "category": "public.app-category.productivity",
       "target": [

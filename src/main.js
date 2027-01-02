@@ -6,6 +6,7 @@ const { load, save, normalizeServerUrl } = require('./config')
 const { fetchPatch, fetchGroups, fetchCsv, DEFAULT_PORT } = require('./eos-sync')
 const offlineCache = require('./offline-cache')
 const { createMirror } = require('./offline-mirror')
+const { isSafeExternal } = require('./external-link')
 
 app.setName('LuxStage')
 app.setAboutPanelOptions({
@@ -104,7 +105,7 @@ function createWindow() {
 
   // Nur das eigene Team bleibt im Fenster, alles andere öffnet im Browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url)
+    if (isSafeExternal(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (event, url) => {
@@ -112,7 +113,7 @@ function createWindow() {
     const origin = new URL(url).origin
     if (origin !== allowedOrigin() && origin !== ROOT_URL && origin !== DEMO_URL) {
       event.preventDefault()
-      if (/^https?:/i.test(url)) shell.openExternal(url)
+      if (isSafeExternal(url)) shell.openExternal(url)
     }
   })
   win.webContents.on('did-fail-load', (_e, code, desc, _url, isMain) => {
@@ -154,7 +155,7 @@ function createWindow() {
     }
     if (params.linkURL) {
       items.push(
-        { label: 'Link im Browser öffnen', click: () => shell.openExternal(params.linkURL) },
+        ...(isSafeExternal(params.linkURL) ? [{ label: 'Link im Browser öffnen', click: () => shell.openExternal(params.linkURL) }] : []),
         { label: 'Link kopieren', click: () => require('electron').clipboard.writeText(params.linkURL) },
         { type: 'separator' },
       )
